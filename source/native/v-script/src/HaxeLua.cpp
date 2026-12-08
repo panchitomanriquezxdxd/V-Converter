@@ -330,6 +330,14 @@ private:
     std::vector<std::string>* pre_ = nullptr;
     std::string wantTag_;
     int loopDepth_ = 0;
+    struct TryExit {
+        std::string breakFlag;
+        std::string continueFlag;
+        bool breaks = false;
+        bool continues = false;
+    };
+    TryExit* tryExit_ = nullptr;
+    TryExit* nextTryExit_ = nullptr;
     int counter_ = 0;
     bool inCreate_ = false;
     bool cancelable_ = false;
@@ -1314,7 +1322,9 @@ private:
         if (n->s == "++" || n->s == "--") return increment(n, false);
         if (n->s == "!") return lua("not " + L(n->a, P_UN), P_UN);
         if (n->s == "-") {
-            Val v = numVal("-" + L(n->a, P_UN), P_UN);
+            std::string operand = L(n->a, P_UN);
+            if (!operand.empty() && operand[0] == '-') operand = "(" + operand + ")";
+            Val v = numVal("-" + operand, P_UN);
             return v;
         }
         return numVal("bit.bnot(" + L(n->a) + ")");
@@ -1347,9 +1357,13 @@ private:
         if (op == "-") return numVal(L(n->a, P_ADD) + " - " + L(n->b, P_ADD + 1), P_ADD);
         if (op == "*") return numVal(L(n->a, P_MUL) + " * " + L(n->b, P_MUL + 1), P_MUL);
         if (op == "/") return numVal(L(n->a, P_MUL) + " / " + L(n->b, P_MUL + 1), P_MUL);
-        if (op == "%") return numVal(L(n->a, P_MUL) + " % " + L(n->b, P_MUL + 1), P_MUL);
+        if (op == "%") return numVal("math.fmod(" + L(n->a) + ", " + L(n->b) + ")");
         if (op == "==" || op == "!=") {
             bool eq = op == "==";
+            HxPtr rem = n->a;
+            while (rem->k == HxK::Paren) rem = rem->a;
+            if (rem->k == HxK::Binop && rem->s == "%" && (n->b->k == HxK::Int || n->b->k == HxK::Float) && n->b->num == 0)
+                return lua(L(rem->a, P_MUL) + " % " + L(rem->b, P_MUL + 1) + (eq ? " == 0" : " ~= 0"), P_CMP);
             if (n->b->k == HxK::Null || n->a->k == HxK::Null) {
                 const HxPtr& other = n->b->k == HxK::Null ? n->a : n->b;
                 Val v = asObj(ev(other));
@@ -2230,13 +2244,14 @@ private:
         return lua("(function() " + body + "return " + target + " end)()");
     }
 
-    std::string compound(const std::string& op, const std::string& current, const Val& value) {
+    std::string compound(const std::string& op, const std::string& current, const Val& value, bool text = false) {
         std::string bin = op.substr(0, op.size() - 1);
-        if (bin == "+" && value.str) return current + " .. " + rd(value, P_CAT);
+        if (bin == "+" && (value.str || text)) return current + " .. " + (value.str || value.isNum ? rd(value, P_CAT) : "tostring(" + rd(value) + ")");
         static const std::map<std::string, std::string> bits = {{"&", "bit.band"}, {"|", "bit.bor"}, {"^", "bit.bxor"}, {"<<", "bit.lshift"},
             {">>", "bit.arshift"}, {">>>", "bit.rshift"}};
         auto b = bits.find(bin);
         if (b != bits.end()) return b->second + "(" + current + ", " + rd(value) + ")";
+        if (bin == "%") return "math.fmod(" + current + ", " + rd(value) + ")";
         if (bin == "??") return useHelper("hx_coalesce") + "(" + current + ", " + rd(value) + ")";
         int prec = bin == "+" || bin == "-" ? P_ADD : P_MUL;
         return current + " " + bin + " " + rd(value, prec + 1);
@@ -2276,7 +2291,7 @@ private:
                 out.line(s->lua + " = " + rd(value));
                 return;
             }
-            out.line(s->lua + " = " + compound(op, current, value));
+            out.line(s->lua + " = " + compound(op, current, value, s->str));
             return;
         }
         Val base;
@@ -2364,7 +2379,7 @@ private:
                 }
                 if (current.find('(') != std::string::npos && current.back() == ')') throw Unsupported{"this value can't be assigned in Lua"};
                 if (op == "=") out.line(current + " = " + rd(value));
-                else out.line(current + " = " + compound(op, current, value));
+                else out.line(current + " = " + compound(op, current, value, target.str));
                 return;
             }
             case VK::Event:
@@ -2401,6 +2416,9 @@ private:
         bool savedCreate = inCreate_;
         auto savedLabels = continueLabels_;
         auto savedUsed = continueUsed_;
+        TryExit* savedExit = tryExit_;
+        tryExit_ = nextTryExit_;
+        nextTryExit_ = nullptr;
         loopDepth_ = 0;
         inCallback_ = false;
         inCreate_ = false;
@@ -2420,6 +2438,7 @@ private:
             else statement(body, o, true);
         }
         pre_ = savedPre;
+        tryExit_ = savedExit;
         loopDepth_ = savedLoop;
         inCallback_ = savedCallback;
         inCreate_ = savedCreate;
@@ -2810,9 +2829,19 @@ private:
                 return;
             }
             case HxK::Break:
+                if (loopDepth_ == 0 && tryExit_) {
+                    tryExit_->breaks = true;
+                    out.line("do " + tryExit_->breakFlag + " = true return end");
+                    return;
+                }
                 out.line(last ? "break" : "do break end");
                 return;
             case HxK::Continue: {
+                if (loopDepth_ == 0 && tryExit_) {
+                    tryExit_->continues = true;
+                    out.line("do " + tryExit_->continueFlag + " = true return end");
+                    return;
+                }
                 if (continueLabels_.empty()) throw Unsupported{"continue outside a loop"};
                 continueUsed_.back() = true;
                 out.line("goto " + continueLabels_.back());
@@ -2831,9 +2860,27 @@ private:
                     if (x->k == HxK::Return) hasReturn = true;
                 });
                 if (hasReturn) throw Unsupported{"return inside try has no Lua equivalent"};
+                counter_++;
+                TryExit exit;
+                exit.breakFlag = "hx_break" + std::to_string(counter_);
+                exit.continueFlag = "hx_next" + std::to_string(counter_);
+                if (loopDepth_ > 0 || tryExit_) nextTryExit_ = &exit;
                 std::string fn = function({}, n->b, {});
+                auto leave = [&](bool used, const std::string& flag, HxK kind) {
+                    if (!used) return;
+                    HxPtr jump = std::make_shared<HxNode>();
+                    jump->k = kind;
+                    jump->line = n->line;
+                    out.open("if " + flag + " then");
+                    statement(jump, out, true);
+                    out.close();
+                };
+                if (exit.breaks) out.line("local " + exit.breakFlag + " = false");
+                if (exit.continues) out.line("local " + exit.continueFlag + " = false");
                 if (n->catches.empty()) {
                     out.line("pcall(" + fn + ")");
+                    leave(exit.breaks, exit.breakFlag, HxK::Break);
+                    leave(exit.continues, exit.continueFlag, HxK::Continue);
                     return;
                 }
                 counter_++;
@@ -2846,6 +2893,8 @@ private:
                 block(n->catches[0].body, out);
                 popScope();
                 out.close();
+                leave(exit.breaks, exit.breakFlag, HxK::Break);
+                leave(exit.continues, exit.continueFlag, HxK::Continue);
                 return;
             }
             default:
@@ -2969,8 +3018,16 @@ private:
                 fallbackCase = &c;
                 continue;
             }
+            std::vector<HxPtr> values;
+            std::function<void(const HxPtr&)> alternatives = [&](const HxPtr& v) {
+                if (v->k == HxK::Binop && v->s == "|") {
+                    alternatives(v->a);
+                    alternatives(v->b);
+                } else values.push_back(v);
+            };
+            for (const HxPtr& v : c.values) alternatives(v);
             std::string cond;
-            for (const HxPtr& v : c.values) {
+            for (const HxPtr& v : values) {
                 if (v->k == HxK::Ident && v->s == "_") continue;
                 if (!cond.empty()) cond += " or ";
                 cond += sw + " == " + L(v, P_CMP + 1);

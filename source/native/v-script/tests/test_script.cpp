@@ -607,6 +607,29 @@ static void testHaxeToLua() {
     CHECK(has(r.source, "hx_out[#hx_out + 1] = i * 2"));
     CHECK(r.fallbacks == 0);
 
+    const std::string flow =
+        "var label:String = '';\n"
+        "function create() {\n"
+        "  for (i in 0...3) { try { if (i == 1) continue; if (i == 2) break; } catch (e) {} }\n"
+        "  label += 1;\n"
+        "  var n = 5;\n"
+        "  switch (n) { case 1 | 5: trace('hit'); default: trace('miss'); }\n"
+        "  trace(- -n);\n"
+        "  trace((n - 8) % 3);\n"
+        "  if (n % 2 == 0) trace('even');\n"
+        "}\n";
+    r = hxToLua(flow, "codename", "flow.hx");
+    CHECK(r.ok);
+    CHECK(r.fallbacks == 0);
+    CHECK(has(r.source, "do hx_next"));
+    CHECK(has(r.source, "do hx_break"));
+    CHECK(has(r.source, "goto hx_continue"));
+    CHECK(has(r.source, "label = label .. 1"));
+    CHECK(has(r.source, "== 1 or hx_sw"));
+    CHECK(has(r.source, "-(-n)"));
+    CHECK(has(r.source, "math.fmod(n - 8, 3)"));
+    CHECK(has(r.source, "if n % 2 == 0 then"));
+
     r = hxToLua("class Broken extends Module { function new( { }");
     CHECK(!r.ok);
     CHECK(!r.issues.empty());
