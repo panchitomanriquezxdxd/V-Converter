@@ -52,7 +52,7 @@ jobs:
           fi
 
       - name: Build release APK
-        run: ./gradlew :app:assembleRelease -Pvconverter.modules=app --build-cache
+        run: ./gradlew :app:assembleRelease -Pvconverter.modules=app -Pvconverter.abis=arm64-v8a,armeabi-v7a,x86_64,x86 --build-cache
 
       - name: Name the APK
         run: |

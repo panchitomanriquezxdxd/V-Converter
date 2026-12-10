@@ -7,7 +7,7 @@ plugins {
 }
 
 val abis = (findProperty("vconverter.abis") as String?)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
-    ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+    ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
 
 val keystoreProperties = Properties().apply {
     val file = rootProject.file("keystore/keystore.properties")
