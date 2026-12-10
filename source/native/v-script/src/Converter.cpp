@@ -120,10 +120,40 @@ std::string numberText(double value) {
 
 std::string nullSafe(const std::string& text, const std::set<std::string>& fields);
 
+static size_t utf8Sequence(const std::string& text, size_t i) {
+    unsigned char c = static_cast<unsigned char>(text[i]);
+    size_t length = c >= 0xC2 && c <= 0xDF ? 2 : (c >= 0xE0 && c <= 0xEF ? 3 : (c >= 0xF0 && c <= 0xF4 ? 4 : 0));
+    if (length == 0 || i + length > text.size()) return 0;
+    for (size_t k = 1; k < length; k++) if ((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80) return 0;
+    unsigned char second = static_cast<unsigned char>(text[i + 1]);
+    if (c == 0xE0 && second < 0xA0) return 0;
+    if (c == 0xED && second > 0x9F) return 0;
+    if (c == 0xF0 && second < 0x90) return 0;
+    if (c == 0xF4 && second > 0x8F) return 0;
+    return length;
+}
+
 std::string hxString(const std::string& text) {
     std::string out = "\"";
     bool nul = false;
-    for (unsigned char c : text) {
+    for (size_t i = 0; i < text.size(); i++) {
+        unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c >= 0x80) {
+            size_t length = utf8Sequence(text, i);
+            if (length == 0) {
+                nul = true;
+                out += "\" + String.fromCharCode(" + std::to_string(c) + ") + \"";
+            } else {
+                out.append(text, i, length);
+                i += length - 1;
+            }
+            continue;
+        }
+        if ((c < 0x20 && c != '\n' && c != '\r' && c != '\t' && c != 0) || c == 0x7F) {
+            nul = true;
+            out += "\" + String.fromCharCode(" + std::to_string(c) + ") + \"";
+            continue;
+        }
         switch (c) {
             case '"': out += "\\\""; break;
             case '\\': out += "\\\\"; break;

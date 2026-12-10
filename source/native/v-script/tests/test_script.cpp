@@ -656,6 +656,40 @@ static void testHaxeToLua() {
     }
 }
 
+static bool onlyCrlf(const std::string& text) {
+    for (size_t i = 0; i < text.size(); i++) if (text[i] == '\n' && (i == 0 || text[i - 1] != '\r')) return false;
+    return true;
+}
+
+static void testDoctorFormats() {
+    vscript::DoctorOptions options;
+    vscript::DoctorResult r = vscript::fixLuaScript("function onCreate()\r\n  if x != 1 {\r\n  end\r\nend\r\n", options);
+    CHECK(lacks(r.source, "then then"));
+    CHECK(has(r.source, "if x ~= 1 {\r\n"));
+    CHECK(onlyCrlf(r.source));
+
+    r = vscript::fixLuaScript("function onCreate()\n  debugPrint('a')\nend\nend\n", options);
+    CHECK(r.source == "function onCreate()\n  debugPrint('a')\nend\n");
+
+    r = vscript::fixLuaScript("function onCreate()\r\n  debugPrint('a')\r\n", options);
+    CHECK(r.source == "function onCreate()\r\n  debugPrint('a')\r\nend\r\n");
+
+    r = vscript::fixHaxeScript("class A extends Module {\r\n\tfunction new() { super('a'); }\r\n}\r\n", options);
+    CHECK(has(r.source, "import funkin.modding.module.Module;\r\n"));
+    CHECK(onlyCrlf(r.source));
+
+    r = vscript::fixHaxeScript("import funkin.modding.module.Module;\nclass A extends Module {\n\tfunction new() { super('a'); }\n\tfunction f() { var s = '\\101\\x42'; }\n}\n", options);
+    CHECK(has(r.source, "var s = 'AB';"));
+    CHECK(r.source.find('\r') == std::string::npos);
+
+    vscript::ConvertResult c = convert("function onCreate()\n  debugPrint('a\\255b \\1 \\xe9')\nend\n", vscript::Base::Module);
+    CHECK(c.ok);
+    CHECK(has(c.source, "String.fromCharCode(255)"));
+    CHECK(has(c.source, "String.fromCharCode(1)"));
+    CHECK(has(c.source, "String.fromCharCode(233)"));
+    for (unsigned char byte : c.source) CHECK(byte < 0x80);
+}
+
 static void testDoctor() {
     vscript::DoctorOptions lua;
     const std::string broken =
@@ -1056,6 +1090,7 @@ int main() {
     testRuntimeSafety();
     testHaxeToLua();
     testDoctor();
+    testDoctorFormats();
     testEventOverrides();
     testShader();
     testImage();

@@ -526,6 +526,12 @@ private:
                     size_t end = lineEnd(at, true);
                     if (end != std::string::npos) {
                         src_.insert(end, then ? " then" : " do");
+                        std::string m2;
+                        int l2 = 0;
+                        if (!parses(m2, l2) && l2 == line && m2 == message) {
+                            src_ = before;
+                            return;
+                        }
                         report_.fix(at, then ? "added the missing \"then\"." : "added the missing \"do\".");
                     }
                     break;
@@ -563,7 +569,15 @@ private:
                 std::vector<Tok> toks = luaTokens(src_);
                 for (size_t i = toks.size(); i-- > 0;) {
                     if (toks[i].line == line && toks[i].k == TK::Name && toks[i].t == "end") {
-                        src_.erase(toks[i].s, toks[i].e - toks[i].s);
+                        size_t from = toks[i].s;
+                        size_t to = toks[i].e;
+                        size_t lineStart = src_.rfind('\n', from == 0 ? 0 : from - 1);
+                        lineStart = lineStart == std::string::npos || from == 0 ? 0 : lineStart + 1;
+                        size_t lineStop = src_.find('\n', to);
+                        size_t stop = lineStop == std::string::npos ? src_.size() : lineStop;
+                        bool alone = src_.find_first_not_of(" \t\r", lineStart) == from && src_.find_first_not_of(" \t\r", to) >= stop;
+                        if (alone) src_.erase(lineStart, (lineStop == std::string::npos ? src_.size() : lineStop + 1) - lineStart);
+                        else src_.erase(from, to - from);
                         report_.fix(line, "removed an extra \"end\".");
                         break;
                     }
@@ -968,6 +982,10 @@ private:
                     rep = code < 0x80 ? escapedChar(code, t.quote) : utf8(code);
                 } else if (e == '$') {
                     rep = t.quote == '\'' ? "$$" : "$";
+                } else if (e >= '0' && e <= '3' && end + 1 < t.e - 1 && src_[end] >= '0' && src_[end] <= '7' && src_[end + 1] >= '0' && src_[end + 1] <= '7') {
+                    unsigned long code = static_cast<unsigned long>((e - '0') * 64 + (src_[end] - '0') * 8 + (src_[end + 1] - '0'));
+                    rep = code < 0x80 ? escapedChar(code, t.quote) : utf8(code);
+                    end += 2;
                 } else if (e == '0') {
                     rep = "";
                 } else {
@@ -1563,9 +1581,28 @@ private:
 
 }
 
+static std::string matchLineEndings(const std::string& original, const std::string& text) {
+    size_t crlf = 0;
+    size_t lf = 0;
+    for (size_t i = 0; i < original.size(); i++) {
+        if (original[i] != '\n') continue;
+        if (i > 0 && original[i - 1] == '\r') crlf++;
+        else lf++;
+    }
+    if (crlf == 0 || crlf < lf) return text;
+    std::string out;
+    out.reserve(text.size() + text.size() / 16);
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text[i] == '\n' && (i == 0 || text[i - 1] != '\r')) out += '\r';
+        out += text[i];
+    }
+    return out;
+}
+
 DoctorResult fixLuaScript(const std::string& source, const DoctorOptions& options) {
     LuaDoctor doctor(source, options);
     DoctorResult r = doctor.run();
+    r.source = matchLineEndings(source, r.source);
     r.changed = r.source != source;
     return r;
 }
@@ -1573,6 +1610,7 @@ DoctorResult fixLuaScript(const std::string& source, const DoctorOptions& option
 DoctorResult fixHaxeScript(const std::string& source, const DoctorOptions& options) {
     HaxeDoctor doctor(source, options);
     DoctorResult r = doctor.run();
+    r.source = matchLineEndings(source, r.source);
     r.changed = r.source != source;
     return r;
 }
