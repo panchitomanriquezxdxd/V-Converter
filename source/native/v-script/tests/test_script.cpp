@@ -1019,6 +1019,33 @@ static void testReverseFiles() {
     vscript_free_files(files, count);
 }
 
+static void testPsychApiCoverage() {
+    auto r = convert(
+        "function onCreate()\n"
+        " makeFlxAnimateSprite('a', 10, 20, 'characters/x')\n"
+        " addAnimationBySymbolIndices('a', 'i', 'sym', '0,1,2', 24, false)\n"
+        " setDataFromSave('s', 'k', 5)\n"
+        " local d = getDataFromSave('s', 'k', 0)\n"
+        " playSound('x', 1, 't')\n"
+        " setSoundPitch('t', 1.2)\n"
+        " setCameraScroll(100, 200)\n"
+        " unlockAchievement('z')\n"
+        "end\n", vscript::Base::Song);
+    CHECK(r.ok);
+    CHECK(has(r.source, "FunkinSprite.createTextureAtlas(10, 20, \"characters/x\")"));
+    CHECK(has(r.source, "addBySymbolIndices(\"i\", \"sym\", [0, 1, 2], 24, false)"));
+    CHECK(has(r.source, "import funkin.save.Save;"));
+    CHECK(has(r.source, "Reflect.setField(Save.instance.getModOptions(\"s\"), \"k\", 5)"));
+    CHECK(has(r.source, "tSound.pitch = 1.2"));
+    CHECK(has(r.source, "FlxG.camera.scroll.set((100) - FlxG.width / 2, (200) - FlxG.height / 2)"));
+    CHECK(lacks(r.source, "unlockAchievement"));
+    CHECK(lacks(r.source, "FlxG.save"));
+    CHECK(braceBalance(r.source) == 0);
+
+    auto empty = convert("function onCreatePost()\n noteTweenX()\n setCameraScroll()\nend\n", vscript::Base::Song);
+    CHECK(empty.ok);
+}
+
 int main() {
     testParser();
     testStage();
@@ -1038,6 +1065,7 @@ int main() {
     testImage();
     testOptimizePng();
     testReverseFiles();
+    testPsychApiCoverage();
     if (failures == 0) std::printf("v-script: all tests passed\n");
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

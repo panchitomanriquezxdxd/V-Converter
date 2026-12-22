@@ -629,7 +629,7 @@ private:
             if (strip(e.a.get())->kind == ExprKind::Name) called.insert(strip(e.a.get())->text);
             std::string name = calleeName(e);
             const Expr* first = argAt(e.args, 0);
-            if ((name == "makeLuaSprite" || name == "makeAnimatedLuaSprite" || name == "makeLuaText") && !opt_.skipLines.count(e.line)) {
+            if ((name == "makeLuaSprite" || name == "makeAnimatedLuaSprite" || name == "makeFlxAnimateSprite" || name == "makeLuaText") && !opt_.skipLines.count(e.line)) {
                 if (isString(first)) {
                     const std::string& tag = stringOf(first);
                     if (!tags_.count(tag)) {
@@ -646,7 +646,7 @@ private:
             if (name == "cancelTween" && isString(first)) cancelledTweens_.insert(stringOf(first));
             if (name == "cancelTimer" && isString(first)) cancelledTimers_.insert(stringOf(first));
             if ((name == "stopSound" || name == "pauseSound" || name == "resumeSound" || name == "soundFadeIn" || name == "soundFadeOut" ||
-                    name == "setSoundVolume" || name == "getSoundVolume" || name == "getSoundTime" || name == "setSoundTime") && isString(first) && !stringOf(first).empty()) {
+                    name == "setSoundVolume" || name == "getSoundVolume" || name == "getSoundTime" || name == "setSoundTime" || name == "setSoundPitch" || name == "getSoundPitch" || name == "soundFadeCancel") && isString(first) && !stringOf(first).empty()) {
                 soundTags_.insert(stringOf(first));
             }
             if (name == "close") usesClose_ = true;
@@ -1587,6 +1587,25 @@ private:
         return "";
     }
 
+    std::string indexList(const Expr* e) {
+        if (!isString(e)) return expr(e) + ".split(\",\").map(function(i) return Std.parseInt(i))";
+        std::string out = "[";
+        std::string item;
+        bool first = true;
+        auto flush = [&]() {
+            if (item.empty()) return;
+            out += (first ? "" : ", ") + item;
+            first = false;
+            item.clear();
+        };
+        for (char c : stringOf(e)) {
+            if (c == ',') flush();
+            else if (std::isdigit(static_cast<unsigned char>(c)) || c == '-') item += c;
+        }
+        flush();
+        return out + "]";
+    }
+
     std::string camera(const Expr* e) {
         use("PlayState");
         e = strip(e);
@@ -1678,7 +1697,7 @@ private:
             int i = static_cast<int>(n);
             return std::string("PlayState.instance.") + (i < 4 ? "opponentStrumline" : "playerStrumline") + ".strumlineNotes.members[" + std::to_string(i % 4) + "]";
         }
-        std::string v = operand(e, "%", false);
+        std::string v = e ? operand(e, "%", false) : "0";
         return "(" + v + " < 4 ? PlayState.instance.opponentStrumline : PlayState.instance.playerStrumline).strumlineNotes.members[" + v + " % 4]";
     }
 
@@ -2029,29 +2048,7 @@ private:
         if (name == "addAnimationByPrefix") return spriteRef(a0) + ".animation.addByPrefix(" + arg(a, 1, "\"\"") + ", " + arg(a, 2, "\"\"") + ", " + arg(a, 3, "24") + ", " + (a4 ? cond(a4) : "true") + ")";
         if (name == "addAnimation") return spriteRef(a0) + ".animation.add(" + arg(a, 1, "\"\"") + ", " + arg(a, 2, "[]") + ", " + arg(a, 3, "24") + ", " + (a4 ? cond(a4) : "true") + ")";
         if (name == "addAnimationByIndices" || name == "addAnimationByIndicesLoop") {
-            std::string indices;
-            if (isString(a3)) {
-                std::string list = stringOf(a3);
-                std::string cleaned;
-                for (char c : list) if (std::isdigit(static_cast<unsigned char>(c)) || c == ',' || c == '-') cleaned += c;
-                std::string out = "[";
-                std::string item;
-                bool first = true;
-                for (size_t i = 0; i <= cleaned.size(); i++) {
-                    if (i == cleaned.size() || cleaned[i] == ',') {
-                        if (!item.empty()) {
-                            out += (first ? "" : ", ") + item;
-                            first = false;
-                        }
-                        item.clear();
-                    } else {
-                        item += cleaned[i];
-                    }
-                }
-                indices = out + "]";
-            } else {
-                indices = expr(a3) + ".split(\",\").map(function(i) return Std.parseInt(i))";
-            }
+            std::string indices = indexList(a3);
             const Expr* loopArg = name == "addAnimationByIndicesLoop" ? nullptr : argAt(a, 5);
             std::string loop = name == "addAnimationByIndicesLoop" ? "true" : (loopArg ? cond(loopArg) : "false");
             return spriteRef(a0) + ".animation.addByIndices(" + arg(a, 1, "\"\"") + ", " + arg(a, 2, "\"\"") + ", " + indices + ", \"\", " + arg(a, 4, "24") + ", " + loop + ")";
@@ -2537,6 +2534,116 @@ private:
             return "FlxG.mouse." + prefix;
         }
         if (name == "getMouseX" || name == "getMouseY") return "FlxG.mouse.getScreenPosition(" + camera(a0) + ")." + (name == "getMouseX" ? "x" : "y");
+
+        if (name == "makeFlxAnimateSprite") {
+            use("FunkinSprite");
+            const Expr* folder = strip(a3);
+            std::string position = arg(a, 1, "0") + ", " + arg(a, 2, "0");
+            if (folder && folder->kind != ExprKind::Nil) return created(a0, "FunkinSprite.createTextureAtlas(" + position + ", " + expr(folder) + ")");
+            return created(a0, "new FunkinSprite(" + position + ")");
+        }
+        if (name == "loadAnimateAtlas") {
+            if (a2 || a3) issue(line, "loadAnimateAtlas custom JSON names are not used; V-Slice reads the atlas folder.");
+            return spriteRef(a0) + ".loadTextureAtlas(" + arg(a, 1, "\"\"") + ")";
+        }
+        if (name == "addAnimationBySymbol") {
+            if (argAt(a, 5) || argAt(a, 6)) issue(line, "addAnimationBySymbol matrix offsets are not used in V-Slice.");
+            return spriteRef(a0) + ".anim.addBySymbol(" + arg(a, 1, "\"\"") + ", " + arg(a, 2, "\"\"") + ", " + arg(a, 3, "24") + ", " + (a4 ? cond(a4) : "false") + ")";
+        }
+        if (name == "addAnimationBySymbolIndices") {
+            if (argAt(a, 6) || argAt(a, 7)) issue(line, "addAnimationBySymbolIndices matrix offsets are not used in V-Slice.");
+            const Expr* loop = argAt(a, 5);
+            std::string indices = a3 && strip(a3)->kind != ExprKind::Nil ? (strip(a3)->kind == ExprKind::Table ? expr(a3) : indexList(a3)) : "[0]";
+            return spriteRef(a0) + ".anim.addBySymbolIndices(" + arg(a, 1, "\"\"") + ", " + arg(a, 2, "\"\"") + ", " + indices + ", " + arg(a, 4, "24") + ", " + (loop ? cond(loop) : "false") + ")";
+        }
+
+        if (name == "setCameraScroll") return "FlxG.camera.scroll.set((" + arg(a, 0, "0") + ") - FlxG.width / 2, (" + arg(a, 1, "0") + ") - FlxG.height / 2)";
+        if (name == "addCameraScroll") return "FlxG.camera.scroll.add(" + arg(a, 0, "0") + ", " + arg(a, 1, "0") + ")";
+        if (name == "addCameraFollowPoint") {
+            use("PlayState");
+            std::string point = "PlayState.instance.cameraFollowPoint";
+            return point + ".setPosition(" + point + ".x + " + arg(a, 0, "0") + ", " + point + ".y + " + arg(a, 1, "0") + ")";
+        }
+
+        if (name == "setSoundPitch") return sound(a0) + ".pitch = " + arg(a, 1, "1");
+        if (name == "getSoundPitch") return sound(a0) + ".pitch";
+        if (name == "soundFadeCancel") {
+            std::string s = sound(a0);
+            if (code) return "if (" + s + " != null && " + s + ".fadeTween != null) " + s + ".fadeTween.cancel();";
+            return s + ".fadeTween.cancel()";
+        }
+
+        if (name == "setShaderIntArray" || name == "setShaderBoolArray") {
+            std::string setter = name == "setShaderIntArray" ? "setIntArray" : "setBoolArray";
+            return spriteRef(a0) + ".shader." + setter + "(" + arg(a, 1, "\"\"") + ", " + arg(a, 2, "[]") + ")";
+        }
+        if (name == "getShaderInt" || name == "getShaderBool" || name == "getShaderFloatArray" || name == "getShaderIntArray" || name == "getShaderBoolArray") {
+            return spriteRef(a0) + ".shader." + "get" + name.substr(std::string("getShader").size()) + "(" + arg(a, 1, "\"\"") + ")";
+        }
+        if (name == "setShaderSampler2D") {
+            use("Paths");
+            return spriteRef(a0) + ".shader.setSampler2D(" + arg(a, 1, "\"\"") + ", FlxG.bitmap.add(Paths.image(" + arg(a, 2, "\"\"") + ")).bitmap)";
+        }
+
+        if (name == "getTextWidth") return spriteRef(a0) + ".fieldWidth";
+        if (name == "setTextHeight") return spriteRef(a0) + ".fieldHeight = " + arg(a, 1, "0");
+        if (name == "updateScoreText") {
+            use("PlayState");
+            return "PlayState.instance.updateScoreText()";
+        }
+
+        if (name == "initSaveData") return none();
+        if (name == "getDataFromSave" || name == "setDataFromSave" || name == "flushSaveData" || name == "eraseSaveData") {
+            imports_.insert("funkin.save.Save");
+            std::string id = arg(a, 0, "\"\"");
+            std::string data = "Save.instance.getModOptions(" + id + ")";
+            if (name == "flushSaveData") return "Save.instance.setModOptions(" + id + ", " + data + ")";
+            if (name == "eraseSaveData") return "Save.instance.setModOptions(" + id + ", {})";
+            imports_.insert("Reflect");
+            std::string field = arg(a, 1, "\"\"");
+            if (name == "setDataFromSave") return "Reflect.setField(" + data + ", " + field + ", " + arg(a, 2, "null") + ")";
+            return "(Reflect.hasField(" + data + ", " + field + ") ? Reflect.field(" + data + ", " + field + ") : " + arg(a, 2, "null") + ")";
+        }
+
+        if (name == "checkFileExists" || name == "getTextFromFile") {
+            use("Paths");
+            std::string path = "Paths.file(" + arg(a, 0, "\"\"") + ")";
+            return (name == "checkFileExists" ? "Assets.exists(" : "Assets.getText(") + path + ")";
+        }
+        if (name == "getTranslationPhrase") return a1 ? arg(a, 1, "\"\"") : arg(a, 0, "\"\"");
+        if (name == "getFileTranslation") return arg(a, 0, "\"\"");
+
+        if (name == "gamepadJustPressed" || name == "gamepadPressed" || name == "gamepadReleased") {
+            imports_.insert("Reflect");
+            std::string list = name == "gamepadJustPressed" ? "justPressed" : name == "gamepadReleased" ? "justReleased" : "pressed";
+            std::string pad = "FlxG.gamepads.getByID(" + arg(a, 0, "0") + ")";
+            return "(" + pad + " != null && Reflect.getProperty(" + pad + "." + list + ", " + arg(a, 1, "\"A\"") + ") == true)";
+        }
+        if (name == "anyGamepadJustPressed" || name == "anyGamepadPressed" || name == "anyGamepadReleased") {
+            imports_.insert("Reflect");
+            std::string list = name == "anyGamepadJustPressed" ? "justPressed" : name == "anyGamepadReleased" ? "justReleased" : "pressed";
+            return "(FlxG.gamepads.getActiveGamepads().filter(function(luaPad) return Reflect.getProperty(luaPad." + list + ", " + arg(a, 0, "\"A\"") + ") == true).length > 0)";
+        }
+        if (name == "gamepadAnalogX" || name == "gamepadAnalogY") {
+            std::string axis = name == "gamepadAnalogX" ? "X" : "Y";
+            std::string pad = "FlxG.gamepads.getByID(" + arg(a, 0, "0") + ")";
+            std::string left = pad + ".analog.value.LEFT_STICK_" + axis;
+            std::string right = pad + ".analog.value.RIGHT_STICK_" + axis;
+            std::string value = !a1 ? left : "(" + cond(a1) + " ? " + left + " : " + right + ")";
+            return "(" + pad + " == null ? 0 : " + value + ")";
+        }
+
+        if (name == "addCharacterToList") return none();
+        if (name == "achievementExists" || name == "addAchievementScore" || name == "getAchievementScore" || name == "setAchievementScore" ||
+            name == "isAchievementUnlocked" || name == "unlockAchievement") {
+            return unsupported("has no V-Slice match; mods can't add achievements.");
+        }
+        if (name == "callMethod" || name == "callMethodFromClass" || name == "createInstance" || name == "addInstance" || name == "instanceArg" ||
+            name == "addToGroup" || name == "removeFromGroup" || name == "updateHitboxFromGroup" || name == "loadMultipleFrames" ||
+            name == "saveFile" || name == "deleteFile" || name == "directoryFileList" || name == "getModSetting" || name == "loadSong" ||
+            name == "changeDiscordClientID") {
+            return unsupported("has no V-Slice match and was removed.");
+        }
 
         if (name == "runHaxeCode") {
             if (!isString(a0)) return unsupported("with code made at runtime can't be converted.");

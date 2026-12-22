@@ -41,7 +41,7 @@ Every push to `main` is also built by [GitHub Actions](https://github.com/VConve
 
 | Artifact | Platform | What it is |
 | --- | --- | --- |
-| `V Converter-Android` | 📱 Android | `V Converter-Android.apk`, the optimized (R8) signed APK |
+| `V Converter-Android` | 📱 Android | `V Converter-Android.apk`, the optimized (R8) signed universal APK (arm64-v8a and armeabi-v7a) |
 | `V Converter-Windows` | 🪟 Windows | `V Converter-Windows.exe`, the installer |
 | `V Converter-Linux` | 🐧 Linux | `V Converter-Linux.deb` for Debian/Ubuntu and `V Converter-Linux.tar.gz`, a portable folder for any distro (run `V-Converter/bin/V-Converter`) |
 | `V Converter-MacOS` | 🍎 macOS | `V Converter-MacOS.dmg` (drag the app to Applications) and `V Converter-MacOS.zip` with the app itself. It isn't notarized: the first time, right-click the app and choose **Open**, or allow it in **System Settings → Privacy & Security** |

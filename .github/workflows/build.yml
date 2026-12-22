@@ -72,12 +72,20 @@ jobs:
         env:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
-        run: ./gradlew :app:assembleRelease -Pvconverter.modules=app -Pvconverter.abis=arm64-v8a --build-cache
+        run: ./gradlew :app:assembleRelease -Pvconverter.modules=app -Pvconverter.abis=arm64-v8a,armeabi-v7a --build-cache
 
       - name: Name the APK
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/*.apk "out/V Converter-Android.apk"
+
+      - name: Check the APK is universal
+        run: |
+          libs=$(unzip -Z1 "out/V Converter-Android.apk" 'lib/*')
+          for abi in arm64-v8a armeabi-v7a; do
+            echo "$libs" | grep -q "^lib/$abi/" || { echo "::error::The APK has no native libraries for $abi"; exit 1; }
+          done
+          echo "$libs"
 
       - name: Upload
         uses: actions/upload-artifact@v4
